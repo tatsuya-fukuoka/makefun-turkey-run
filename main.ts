@@ -13,13 +13,37 @@
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
-import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { cpSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier } from './vendor/makefun-game.ts';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+
+// Pre-flight: refuse to hand in a game that is obviously incomplete.
+const MIN_SCREENSHOTS = 3;
+function preflight(): void {
+  const problems: string[] = [];
+
+  const indexPath = join(here, 'game', 'index.html');
+  if (!existsSync(indexPath)) problems.push(`game/index.html is missing (looked at ${indexPath})`);
+  else if (statSync(indexPath).size === 0) problems.push('game/index.html exists but is empty');
+
+  const shotsDir = join(here, 'screenshots');
+  const shots = existsSync(shotsDir)
+    ? readdirSync(shotsDir).filter((f) => ['.png', '.jpg', '.jpeg'].includes(extname(f).toLowerCase()))
+    : [];
+  if (shots.length < MIN_SCREENSHOTS) {
+    problems.push(`need at least ${MIN_SCREENSHOTS} screenshots (png/jpg) in screenshots/, found ${shots.length}`);
+  }
+
+  if (problems.length > 0) {
+    console.error(`Pre-flight check failed, nothing was handed in:\n${problems.map((p) => `  - ${p}`).join('\n')}`);
+    process.exit(1);
+  }
+}
+preflight();
 
 mkdirSync(out, { recursive: true });
 cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
@@ -40,3 +64,15 @@ writeFileSync(
     game_path_max_bytes: 1000,
   }),
 );
+
+// One-line hand-in summary, measured from what is actually in the output dir.
+function countFiles(dir: string): number {
+  let n = 0;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    n += entry.isDirectory() ? countFiles(join(dir, entry.name)) : 1;
+  }
+  return n;
+}
+const copied = countFiles(join(out, 'game')) + countFiles(join(out, 'screenshots'));
+const dossierBytes = statSync(join(out, 'dossier.json')).size;
+console.log(`Handed in ${copied} files (game + screenshots); dossier.json is ${dossierBytes} bytes.`);
